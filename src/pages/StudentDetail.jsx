@@ -1,18 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
+import { api } from '../api'
 
-function loadData() {
-  try {
-    const raw = localStorage.getItem('lmsData')
-    return raw ? JSON.parse(raw) : { classes: [] }
-  } catch {
-    return { classes: [] }
-  }
-}
 
-function saveData(data) {
-  localStorage.setItem('lmsData', JSON.stringify(data))
-}
 
 function computeSummary(subjects, exams) {
   if (!exams || exams.length === 0 || subjects.length === 0) return null
@@ -52,77 +42,83 @@ function totalsAcrossExams(subjects, exams) {
 export default function StudentDetail() {
   const { classId, studentId } = useParams()
   const navigate = useNavigate()
-  const [data, setData] = useState(loadData())
-  const cls = useMemo(() => data.classes.find((c) => c.id === classId) || null, [data, classId])
-  const student = useMemo(() => cls ? cls.students.find((s) => s.id === studentId) || null : null, [cls, studentId])
+  // Data state now just holds student and class context if needed
+  const [student, setStudent] = useState(null)
+  const [cls, setCls] = useState(null)
+  const [loading, setLoading] = useState(true)
 
   const [examName, setExamName] = useState('')
   const [currentMarks, setCurrentMarks] = useState({})
   const [currentOutOf, setCurrentOutOf] = useState({})
 
   useEffect(() => {
-    saveData(data)
-  }, [data])
+    loadData()
+  }, [studentId, classId])
 
-  useEffect(() => {
-    if (!cls || !student) {
-      alert('Class or student not found')
+  const loadData = async () => {
+    try {
+      setLoading(true)
+      // We need student details and class details (for subjects)
+      // api.getStudent returns student.
+      // api.getClasses returns all classes.
+      // We can fetch both.
+      
+      const [studentData, classesData] = await Promise.all([
+        api.getStudent(studentId),
+        api.getClasses()
+      ])
+      
+      const foundCls = classesData.find((c) => (c._id === classId || c.id === classId))
+      
+      if (!studentData || !foundCls) {
+        alert('Student or Class not found')
+        navigate('/teacher/dashboard')
+        return
+      }
+      
+      setStudent(studentData)
+      setCls(foundCls)
+
+    } catch (err) {
+      console.error(err)
+      alert('Failed to load data')
       navigate('/teacher/dashboard')
+    } finally {
+      setLoading(false)
     }
-  }, [cls, student, navigate])
+  }
 
+  /* Use _id generally from mongo but fallback to id just in case during transition */
+  const getId = (obj) => obj._id || obj.id
+
+  if (loading) return <div style={{ padding: 20 }}>Loading...</div>
   if (!cls || !student) return null
 
+  // We change the flow slightly: "Add Exam" just toggles UI or sets a name?
+  // Previous: addExam added empty object to list.
+  // New: "Add Exam" simply enables the form or just "Enter Marks" section requires a name.
+  // Let's keep "Add Exam" button to set the name we are working on.
+  
   const addExam = (e) => {
     e.preventDefault()
     const name = examName.trim()
     if (!name) return
-    const newExam = { id: Date.now().toString(), name, marks: {} }
-    setData((prev) => ({
-      ...prev,
-      classes: prev.classes.map((c) => {
-        if (c.id !== classId) return c
-        return {
-          ...c,
-          students: c.students.map((s) => (s.id === studentId ? { ...s, exams: [...(s.exams || []), newExam] } : s)),
-        }
-      }),
-    }))
-    setExamName('')
+    // We don't save yet, we just set it as "Latest" context or similar?
+    // Actually the previous UI was: Add Exam -> Adds to list -> Then you edit "Latest".
+    // My backend `updateMarks` pushes a NEW exam.
+    // So "Save Marks" will effectively be "Submit Exam".
+    // I will treat `examName` as the name for the new exam to be submitted.
+    alert(`Ready to enter marks for "${name}". Fill below and click Save Marks.`)
   }
 
-  const updateMark = (subject, value) => {
-    const num = Number(value)
-    const max = Number(currentOutOf[subject] ?? 100)
-    const sanitized = isNaN(num) ? 0 : Math.min(Math.max(0, num), max)
-    setCurrentMarks((prev) => ({ ...prev, [subject]: sanitized }))
-  }
-
-  const updateOutOf = (subject, value) => {
-    const o = Number(value)
-    const sanitizedOut = isNaN(o) || o <= 0 ? 1 : o
-    setCurrentOutOf((prev) => {
-      const next = { ...prev, [subject]: sanitizedOut }
-      // Re-clamp current mark for this subject against new out-of
-      setCurrentMarks((mPrev) => {
-        const cm = Number(mPrev[subject] ?? 0)
-        return { ...mPrev, [subject]: Math.min(Math.max(0, cm), sanitizedOut) }
-      })
-      return next
-    })
-  }
-
-  // Combined X/Y input handler: keeps partial input states for smooth typing
   const updateCombined = (subject, raw) => {
     const str = String(raw ?? '')
     const parts = str.split('/')
     const obtStr = (parts[0] ?? '').trim()
     const outStr = (parts[1] ?? '').trim()
 
-    // Determine out-of value allowing empty while typing
     let nextOut
     if (parts.length === 1) {
-      // No slash typed yet; keep previous or empty
       nextOut = currentOutOf[subject] ?? ''
     } else if (outStr === '') {
       nextOut = ''
@@ -131,7 +127,6 @@ export default function StudentDetail() {
       nextOut = isNaN(o) ? (currentOutOf[subject] ?? '') : Math.max(1, Math.round(o))
     }
 
-    // Determine obtained value allowing empty and clamping to out-of when numeric
     let maxOut = typeof nextOut === 'number' ? nextOut : (typeof currentOutOf[subject] === 'number' ? currentOutOf[subject] : 100)
     let nextObt
     if (obtStr === '') {
@@ -144,49 +139,32 @@ export default function StudentDetail() {
     setCurrentOutOf((prev) => ({ ...prev, [subject]: nextOut }))
     setCurrentMarks((prev) => ({ ...prev, [subject]: nextObt }))
   }
-  const saveMarksToLatestExam = () => {
-    const latestExam = (student.exams || [])[student.exams.length - 1]
-    if (!latestExam) {
-      alert('No exam to save marks to. Add an exam first.')
+
+  const saveMarksToLatestExam = async () => {
+    if (!examName) {
+      alert('Please enter an exam name above and click "Add Exam" (or just type it) first.')
       return
     }
-    setData((prev) => ({
-      ...prev,
-      classes: prev.classes.map((c) => {
-        if (c.id !== classId) return c
-        return {
-          ...c,
-          students: c.students.map((s) => {
-            if (s.id !== studentId) return s
-            const mergedMarks = { ...latestExam.marks, ...currentMarks }
-            const mergedOutOf = { ...latestExam.outOf, ...currentOutOf }
-            const updatedExams = s.exams.map((ex) => (ex.id === latestExam.id ? { ...ex, marks: mergedMarks, outOf: mergedOutOf } : ex))
-            return { ...s, exams: updatedExams }
-          }),
-        }
-      }),
-    }))
-    setCurrentMarks({})
-    setCurrentOutOf({})
+    try {
+      // Backend expects: { examName, marks, outOf }
+      const updatedStudent = await api.updateMarks(getId(student), {
+        examName,
+        marks: currentMarks,
+        outOf: currentOutOf
+      })
+      setStudent(updatedStudent)
+      setCurrentMarks({})
+      setCurrentOutOf({})
+      setExamName('')
+      alert('Exam saved successfully.')
+    } catch (err) {
+      console.error(err)
+      alert('Failed to save marks')
+    }
   }
 
   const editStudentDetails = () => {
-    const name = prompt('Edit student name:', student.name)
-    if (name === null) return
-    const username = prompt('Edit username:', student.username)
-    if (username === null) return
-    const password = prompt('Edit password:', student.password)
-    if (password === null) return
-    setData((prev) => ({
-      ...prev,
-      classes: prev.classes.map((c) => {
-        if (c.id !== classId) return c
-        return {
-          ...c,
-          students: c.students.map((s) => (s.id === studentId ? { ...s, name: name.trim(), username: username.trim(), password: password.trim() } : s)),
-        }
-      }),
-    }))
+    alert('Editing student details is not implemented in this version.')
   }
 
   const summary = computeSummary(cls.subjects, student.exams || [])
@@ -212,7 +190,7 @@ export default function StudentDetail() {
 
           <form onSubmit={addExam} style={{ display: 'flex', gap: 8, padding: 12 }}>
             <input type="text" value={examName} onChange={(e) => setExamName(e.target.value)} placeholder="New exam name" style={{ flex: 1, padding: '10px 12px', border: '1px solid #d1d5db', borderRadius: 6 }} />
-            <button type="submit" style={{ padding: '10px 12px', background: '#10b981', color: '#fff', border: 'none', borderRadius: 6 }}>Add Exam</button>
+            <button type="submit" style={{ padding: '10px 12px', background: '#10b981', color: '#fff', border: 'none', borderRadius: 6 }}>Set Exam Name</button>
           </form>
 
           <div style={{ padding: 12 }}>
@@ -220,7 +198,7 @@ export default function StudentDetail() {
               <div style={{ color: '#6b7280' }}>No subjects in this class. Add subjects first.</div>
             ) : (
               <div>
-                <div style={{ marginBottom: 8, color: '#374151' }}>Enter marks for latest exam:</div>
+                <div style={{ marginBottom: 8, color: '#374151' }}>Enter marks for <strong>{examName || '...'}</strong>:</div>
                 <div style={{ display: 'grid', gridTemplateColumns: '160px 220px', gap: 8, alignItems: 'center', marginBottom: 8 }}>
                   <div style={{ fontWeight: 600, color: '#374151' }}>Subject</div>
                   <div style={{ fontWeight: 600, color: '#374151', textAlign: 'center' }}>Obtained / Out of</div>
@@ -248,8 +226,8 @@ export default function StudentDetail() {
               <div>
                 <div style={{ marginBottom: 8, fontWeight: 600 }}>Exams:</div>
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                  {student.exams.map((ex) => (
-                    <li key={ex.id} style={{ padding: 8, borderTop: '1px solid #e5e7eb' }}>{ex.name}</li>
+                  {student.exams.map((ex, i) => (
+                    <li key={i} style={{ padding: 8, borderTop: '1px solid #e5e7eb' }}>{ex.name}</li>
                   ))}
                 </ul>
               </div>

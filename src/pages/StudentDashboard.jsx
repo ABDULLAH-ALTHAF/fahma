@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { api } from '../api'
 
 export default function StudentDashboard() {
   const navigate = useNavigate()
@@ -14,38 +15,55 @@ export default function StudentDashboard() {
   const [confirmPw, setConfirmPw] = useState('')
 
   useEffect(() => {
+    loadStudentData()
+  }, [])
+
+  const loadStudentData = async () => {
     try {
+      setLoading(true)
       const sessionRaw = localStorage.getItem('studentSession')
-      const dataRaw = localStorage.getItem('lmsData')
-      if (!sessionRaw || !dataRaw) {
+      if (!sessionRaw) {
         setError('No student session found. Please log in again.')
         setLoading(false)
         return
       }
+      
       const session = JSON.parse(sessionRaw)
-      const data = JSON.parse(dataRaw)
-      const cls = data.classes?.find((c) => c.id === session.classId)
+      // session: { classId, studentId, token, name }
+      
+      // Fetch student data and class data (for contexts like subjects)
+      // Since we know classId from session, we might just need all classes to find it (if we don't have direct get-class endpoint exposed clearly or to be safe).
+      // Actually `api.getClasses` is available.
+      
+      const [studentData, classesData] = await Promise.all([
+        api.getStudent(session.studentId),
+        api.getClasses()
+      ])
+
+      if (!studentData) {
+         setError('Student profile not found.')
+         setLoading(false)
+         return
+      }
+      
+      const cls = classesData.find((c) => (c._id === session.classId || c.id === session.classId))
+      
       if (!cls) {
-        setError('Class not found. Please contact your teacher.')
+        setError('Class not found for this student.')
         setLoading(false)
         return
       }
-      const stu = cls.students?.find((s) => s.id === session.studentId)
-      if (!stu) {
-        setError('Student not found. Please contact your teacher.')
-        setLoading(false)
-        return
-      }
-      setStudent(stu)
+
+      setStudent(studentData)
       setClassName(cls.name || 'Class')
       setClassObj(cls)
       setLoading(false)
     } catch (e) {
       console.error(e)
-      setError('Failed to load student data.')
+      setError('Failed to load student data. ' + (e.message || ''))
       setLoading(false)
     }
-  }, [])
+  }
 
   const subjects = useMemo(() => classObj?.subjects || [], [classObj])
   const exams = useMemo(() => student?.exams || [], [student])
@@ -90,7 +108,7 @@ export default function StudentDashboard() {
     return { examName: latest.name || 'Exam', top, low, totalObtained, totalOutOf, percent }
   }, [exams, subjects])
 
-  function handleChangePassword(e) {
+  async function handleChangePassword(e) {
     e.preventDefault()
     setError('')
     if (!oldPw || !newPw || !confirmPw) {
@@ -105,41 +123,22 @@ export default function StudentDashboard() {
       setError('New password and confirm password do not match.')
       return
     }
+    
     try {
-      const sessionRaw = localStorage.getItem('studentSession')
-      const dataRaw = localStorage.getItem('lmsData')
-      if (!sessionRaw || !dataRaw) {
-        setError('Session expired. Please log in again.')
-        return
-      }
-      const session = JSON.parse(sessionRaw)
-      const data = JSON.parse(dataRaw)
-      const clsIndex = (data.classes || []).findIndex((c) => c.id === session.classId)
-      if (clsIndex === -1) {
-        setError('Class not found.')
-        return
-      }
-      const stuIndex = (data.classes[clsIndex].students || []).findIndex((s) => s.id === session.studentId)
-      if (stuIndex === -1) {
-        setError('Student not found.')
-        return
-      }
-      const currentPw = data.classes[clsIndex].students[stuIndex].password || ''
-      if (String(oldPw) !== String(currentPw)) {
-        setError('Current password is incorrect.')
-        return
-      }
-      data.classes[clsIndex].students[stuIndex].password = newPw
-      localStorage.setItem('lmsData', JSON.stringify(data))
-      setStudent({ ...data.classes[clsIndex].students[stuIndex] })
+      if (!student) return
+      /* Use _id generally from mongo but fallback to id just in case during transition */
+      const getId = (obj) => obj._id || obj.id
+      
+      await api.changeStudentPassword(getId(student), { oldPassword: oldPw, newPassword: newPw })
+      
+      alert('Password changed successfully.')
       setOldPw('')
       setNewPw('')
       setConfirmPw('')
       setChangePwOpen(false)
-      alert('Password changed successfully.')
     } catch (err) {
       console.error(err)
-      setError('Failed to change password.')
+      setError(err.message || 'Failed to change password.')
     }
   }
 

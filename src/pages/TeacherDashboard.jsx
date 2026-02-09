@@ -1,64 +1,87 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-
-function loadData() {
-  try {
-    const raw = localStorage.getItem('lmsData')
-    return raw ? JSON.parse(raw) : { classes: [] }
-  } catch {
-    return { classes: [] }
-  }
-}
-
-function saveData(data) {
-  localStorage.setItem('lmsData', JSON.stringify(data))
-}
+import { api } from '../api'
 
 export default function TeacherDashboard() {
-  const [data, setData] = useState(loadData())
+  const [data, setData] = useState({ classes: [] })
   const [className, setClassName] = useState('')
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    saveData(data)
-  }, [data])
+    loadClasses()
+  }, [])
 
-  const addClass = (e) => {
+  const loadClasses = async () => {
+    try {
+      setLoading(true)
+      const classes = await api.getClasses()
+      setData({ classes })
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const addClass = async (e) => {
     e.preventDefault()
     const name = className.trim()
     if (!name) return
-    const newClass = { id: Date.now().toString(), name, subjects: [], students: [] }
-    setData((prev) => ({ ...prev, classes: [...prev.classes, newClass] }))
-    setClassName('')
+    try {
+      const userData = localStorage.getItem('teacherSession')
+      if (!userData) return
+      const user = JSON.parse(userData)
+      const newClass = await api.createClass({ name, teacherId: user.id })
+      setData((prev) => ({ ...prev, classes: [...prev.classes, newClass] }))
+      setClassName('')
+    } catch (err) {
+      console.error(err)
+      alert('Failed to create class')
+    }
   }
 
-  const deleteClass = (id) => {
+  const deleteClass = async (id) => {
     if (!confirm('Delete this class?')) return
-    setData((prev) => ({ ...prev, classes: prev.classes.filter((c) => c.id !== id) }))
+    try {
+      await api.deleteClass(id)
+      setData((prev) => ({ ...prev, classes: prev.classes.filter((c) => c._id !== id && c.id !== id) }))
+    } catch (err) {
+      console.error(err)
+      alert('Failed to delete class')
+    }
   }
 
-  const editClassName = (id) => {
-    const cls = data.classes.find((c) => c.id === id)
+  const editClassName = async (id) => {
+    const cls = data.classes.find((c) => (c._id === id || c.id === id))
     if (!cls) return
     const next = prompt('Edit class name:', cls.name)
     if (next === null) return
     const name = next.trim()
     if (!name) return
-    setData((prev) => ({
-      ...prev,
-      classes: prev.classes.map((c) => (c.id === id ? { ...c, name } : c)),
-    }))
+    try {
+      const updated = await api.updateClassName(id, name)
+      setData((prev) => ({
+        ...prev,
+        classes: prev.classes.map((c) => ((c._id === id || c.id === id) ? updated : c)),
+      }))
+    } catch (err) {
+      console.error(err)
+      alert('Failed to update class name')
+    }
   }
 
   const [activeTab, setActiveTab] = useState('Classes')
   const [selectedClassId, setSelectedClassId] = useState('')
   const [qaClassId, setQaClassId] = useState('')
   const [qaStudentId, setQaStudentId] = useState('')
+  /* Use _id generally from mongo but fallback to id just in case during transition */
+  const getId = (obj) => obj._id || obj.id
   const classes = useMemo(() => data.classes || [], [data])
-  const selectedClass = useMemo(() => classes.find((c) => c.id === selectedClassId) || null, [classes, selectedClassId])
+  const selectedClass = useMemo(() => classes.find((c) => getId(c) === selectedClassId) || null, [classes, selectedClassId])
   const allStudents = useMemo(() => {
     const list = []
     classes.forEach((cls) => {
-      (cls.students || []).forEach((s) => list.push({ ...s, classId: cls.id, className: cls.name }))
+      (cls.students || []).forEach((s) => list.push({ ...s, classId: getId(cls), className: cls.name }))
     })
     return list
   }, [classes])
@@ -89,7 +112,7 @@ export default function TeacherDashboard() {
             <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 6 }}>Add student to class</div>
             <select value={qaClassId} onChange={(e) => setQaClassId(e.target.value)} style={{ width: '100%', padding: '8px 10px', border: '1px solid #d1d5db', borderRadius: 6 }}>
               <option value="">Select class</option>
-              {classes.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
+              {classes.map((c) => (<option key={getId(c)} value={getId(c)}>{c.name}</option>))}
             </select>
             <button onClick={() => { if (qaClassId) navigate(`/teacher/class/${qaClassId}?mode=student`) }} style={{ width: '100%', marginTop: 8, padding: '8px 10px', border: '1px solid #2563eb', color: '#2563eb', borderRadius: 6 }}>+ Add Student</button>
           </div>
@@ -98,7 +121,7 @@ export default function TeacherDashboard() {
             <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 6 }}>Add subject to class</div>
             <select value={qaClassId} onChange={(e) => setQaClassId(e.target.value)} style={{ width: '100%', padding: '8px 10px', border: '1px solid #d1d5db', borderRadius: 6 }}>
               <option value="">Select class</option>
-              {classes.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
+              {classes.map((c) => (<option key={getId(c)} value={getId(c)}>{c.name}</option>))}
             </select>
             <button onClick={() => { if (qaClassId) navigate(`/teacher/class/${qaClassId}?mode=subject`) }} style={{ width: '100%', marginTop: 8, padding: '8px 10px', border: '1px solid #10b981', color: '#10b981', borderRadius: 6 }}>+ Add Subject</button>
           </div>
@@ -107,11 +130,11 @@ export default function TeacherDashboard() {
             <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 6 }}>Enter marks</div>
             <select value={qaClassId} onChange={(e) => { setQaClassId(e.target.value); setQaStudentId('') }} style={{ width: '100%', padding: '8px 10px', border: '1px solid #d1d5db', borderRadius: 6 }}>
               <option value="">Select class</option>
-              {classes.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
+              {classes.map((c) => (<option key={getId(c)} value={getId(c)}>{c.name}</option>))}
             </select>
             <select value={qaStudentId} onChange={(e) => setQaStudentId(e.target.value)} style={{ width: '100%', padding: '8px 10px', border: '1px solid #d1d5db', borderRadius: 6, marginTop: 8 }}>
               <option value="">Select student</option>
-              {(classes.find((c) => c.id === qaClassId)?.students || []).map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
+              {(classes.find((c) => getId(c) === qaClassId)?.students || []).map((s) => (<option key={getId(s)} value={getId(s)}>{s.name}</option>))}
             </select>
             <button onClick={() => { if (qaClassId && qaStudentId) navigate(`/teacher/class/${qaClassId}/student/${qaStudentId}`) }} style={{ width: '100%', marginTop: 8, padding: '8px 10px', background: '#f59e0b', color: '#111827', border: 'none', borderRadius: 6 }}>+ Enter Mark</button>
           </div>
@@ -132,14 +155,14 @@ export default function TeacherDashboard() {
                 ) : (
                   <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                     {classes.map((cls) => (
-                      <li key={cls.id} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <li key={getId(cls)} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                          <button onClick={() => setSelectedClassId(cls.id)} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{cls.name}</button>
+                          <button onClick={() => setSelectedClassId(getId(cls))} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{cls.name}</button>
                           <span style={{ color: '#6b7280' }}>(Students: {cls.students.length})</span>
                         </div>
                         <div style={{ display: 'flex', gap: 8 }}>
-                          <button onClick={() => editClassName(cls.id)} style={{ padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: 6 }}>Edit</button>
-                          <button onClick={() => deleteClass(cls.id)} style={{ padding: '6px 10px', border: '1px solid #ef4444', color: '#ef4444', borderRadius: 6 }}>Delete</button>
+                          <button onClick={() => editClassName(getId(cls))} style={{ padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: 6 }}>Edit</button>
+                          <button onClick={() => deleteClass(getId(cls))} style={{ padding: '6px 10px', border: '1px solid #ef4444', color: '#ef4444', borderRadius: 6 }}>Delete</button>
                         </div>
                       </li>
                     ))}
@@ -161,11 +184,11 @@ export default function TeacherDashboard() {
                   ) : (
                     <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                       {selectedClass.students.map((s) => (
-                        <li key={s.id} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <button onClick={() => navigate(`/teacher/class/${selectedClass.id}/student/${s.id}`)} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{s.name}</button>
+                        <li key={getId(s)} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <button onClick={() => navigate(`/teacher/class/${getId(selectedClass)}/student/${getId(s)}`)} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{s.name}</button>
                           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                             <span style={{ color: '#6b7280' }}>({s.username})</span>
-                            <button onClick={() => navigate(`/teacher/class/${selectedClass.id}/student/${s.id}`)} style={{ padding: '6px 10px', border: '1px solid #f59e0b', color: '#f59e0b', borderRadius: 6 }}>Add Marks</button>
+                            <button onClick={() => navigate(`/teacher/class/${getId(selectedClass)}/student/${getId(s)}`)} style={{ padding: '6px 10px', border: '1px solid #f59e0b', color: '#f59e0b', borderRadius: 6 }}>Add Marks</button>
                           </div>
                         </li>
                       ))}
@@ -201,7 +224,7 @@ export default function TeacherDashboard() {
                 <div style={{ padding: 12, color: '#6b7280' }}>No subjects yet.</div>
               ) : (
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                  {classes.flatMap((cls) => (cls.subjects || []).map((subject) => ({ subject, classId: cls.id, className: cls.name, studentCount: (cls.students || []).length }))).map((s, idx) => (
+                  {classes.flatMap((cls) => (cls.subjects || []).map((subject) => ({ subject, classId: getId(cls), className: cls.name, studentCount: (cls.students || []).length }))).map((s, idx) => (
                     <li key={`${s.classId}-${s.subject}-${idx}`} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'grid', gridTemplateColumns: '2fr 1fr', alignItems: 'center' }}>
                       <div>
                         <div style={{ fontWeight: 600 }}>{s.subject}</div>
@@ -223,9 +246,9 @@ export default function TeacherDashboard() {
               ) : (
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                   {allStudents.map((s) => (
-                    <li key={s.id} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <li key={getId(s)} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <button onClick={() => navigate(`/teacher/class/${s.classId}/student/${s.id}`)} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{s.name}</button>
+                        <button onClick={() => navigate(`/teacher/class/${s.classId}/student/${getId(s)}`)} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{s.name}</button>
                         <span style={{ color: '#6b7280' }}>{s.className}</span>
                       </div>
                       <div style={{ color: '#374151' }}>{(() => { const exams = Array.isArray(s.exams) ? s.exams : []; if (!exams.length) return 'N/A'; const latest = exams[exams.length - 1]; const marks = Array.isArray(latest.marks) ? latest.marks : []; if (!marks.length) return 'N/A'; let obt = 0, out = 0; marks.forEach((m) => { const mark = typeof m.mark === 'number' ? m.mark : 0; const max = typeof m.outOf === 'number' && m.outOf > 0 ? m.outOf : 100; obt += mark; out += max; }); return out > 0 ? `${Math.round((obt / out) * 100)}%` : 'N/A' })()}</div>
@@ -244,8 +267,8 @@ export default function TeacherDashboard() {
               ) : (
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                   {allStudents.map((s) => (
-                    <li key={s.id} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <button onClick={() => navigate(`/teacher/class/${s.classId}/student/${s.id}`)} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{s.name}</button>
+                    <li key={getId(s)} style={{ padding: 12, borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <button onClick={() => navigate(`/teacher/class/${s.classId}/student/${getId(s)}`)} style={{ background: 'transparent', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>{s.name}</button>
                       <span style={{ color: '#6b7280' }}>View Learning Graph</span>
                     </li>
                   ))}

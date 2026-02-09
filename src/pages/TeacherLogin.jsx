@@ -1,19 +1,23 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { api } from '../api'
 
 export default function TeacherLogin() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const navigate = useNavigate()
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     if (!username || !password) return
-    // Mock auth; persist teacher session and redirect to dashboard
     try {
-      localStorage.setItem('teacherSession', JSON.stringify({ username }))
-    } catch {}
-    navigate('/teacher/dashboard')
+      const data = await api.loginTeacher({ username, password })
+      localStorage.setItem('teacherSession', JSON.stringify({ username: data.user.username, token: data.token, name: data.user.name, id: data.user.id }))
+      navigate('/teacher/dashboard')
+    } catch (err) {
+      console.error(err)
+      alert(err.message || 'Login failed')
+    }
   }
 
   return (

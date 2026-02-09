@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { api } from '../api'
 
 export default function TeacherRegister() {
+  const navigate = useNavigate()
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
   const [phone, setPhone] = useState('')
@@ -9,13 +11,20 @@ export default function TeacherRegister() {
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     if (!name || !username || !phone || !email || !password) {
       setMessage('Please fill in all fields.')
       return
     }
-    setMessage('Registration submitted (mock). Integrate backend later.')
+    try {
+      await api.registerTeacher({ name, username, password, email, phone })
+      alert('Registration successful! Please login.')
+      navigate('/teacher')
+    } catch (err) {
+      console.error(err)
+      setMessage(err.message || 'Registration failed.')
+    }
   }
 
   return (

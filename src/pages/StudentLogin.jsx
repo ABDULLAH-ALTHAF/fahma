@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { api } from '../api'
 
 export default function StudentLogin() {
   const [username, setUsername] = useState('')
@@ -7,45 +8,21 @@ export default function StudentLogin() {
   const [message, setMessage] = useState('')
   const navigate = useNavigate()
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     if (!username || !password) {
       setMessage('Please enter both username and password.')
       return
     }
 
-    // Authenticate using teacher-provided credentials stored in localStorage (lmsData)
+    // Authenticate using backend
     try {
-      const raw = localStorage.getItem('lmsData')
-      if (!raw) {
-        setMessage('No data found. Please contact your teacher.')
-        return
-      }
-      const data = JSON.parse(raw)
-      const classes = Array.isArray(data.classes) ? data.classes : []
-      let found = null
-      let foundClass = null
-      for (const cls of classes) {
-        const students = Array.isArray(cls.students) ? cls.students : []
-        const match = students.find((s) => (s.username || '').trim() === username.trim() && (s.password || '').trim() === password.trim())
-        if (match) {
-          found = match
-          foundClass = cls
-          break
-        }
-      }
-
-      if (!found || !foundClass) {
-        setMessage('Invalid credentials. Please try again or contact your teacher.')
-        return
-      }
-
-      // Persist session and redirect to dashboard
-      localStorage.setItem('studentSession', JSON.stringify({ classId: foundClass.id, studentId: found.id }))
+      const data = await api.loginStudent({ username, password })
+      localStorage.setItem('studentSession', JSON.stringify({ classId: data.student.classId, studentId: data.student.id, token: data.token, name: data.student.name }))
       navigate('/student/dashboard')
     } catch (err) {
       console.error(err)
-      setMessage('Login failed due to an unexpected error.')
+      setMessage(err.message || 'Login failed.')
     }
   }
 
