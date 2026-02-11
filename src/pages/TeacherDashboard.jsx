@@ -88,13 +88,19 @@ export default function TeacherDashboard() {
   const teacherName = (() => { try { const raw = localStorage.getItem('teacherSession'); return raw ? (JSON.parse(raw)?.username || 'Teacher') : 'Teacher' } catch { return 'Teacher' } })()
   const navigate = useNavigate()
 
+  const handleLogout = () => {
+    localStorage.removeItem('teacherSession')
+    navigate('/teacher')
+  }
+
   return (
     <div style={{ padding: '16px 16px 24px' }}>
       <div style={{ position: 'fixed', top: 0, left: 0, right: 0, background: '#ffffff', borderBottom: '1px solid #e5e7eb', padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 50 }}>
         <div style={{ fontWeight: 700, color: '#111827' }}>Teacher's Dashboard</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#e5e7eb' }}></div>
-          <div style={{ color: '#374151' }}>Welcome, {teacherName}</div>
+          <div style={{ color: '#374151', marginRight: 10 }}>Welcome, {teacherName}</div>
+          <button onClick={handleLogout} style={{ padding: '6px 12px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: '14px' }}>Logout</button>
         </div>
       </div>
 
